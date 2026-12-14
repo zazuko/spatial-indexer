@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "typescript": "^7.0.2"
