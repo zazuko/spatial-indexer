@@ -1,11 +1,23 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { runOrFail } from "./exec.ts";
 import { CACHE_DIR, PROJECT_ROOT } from "./paths.ts";
 
-const MIRROR = "https://archive.apache.org/dist/jena/binaries";
+/**
+ * Where to look for a release, in order of preference.
+ *
+ * The CDN only carries current releases. The archive has every release, but it
+ * is slow and regularly drops connections, so it is only used as a fallback.
+ */
+const ARCHIVE = "https://archive.apache.org/dist/jena/binaries";
+const BINARY_MIRRORS = ["https://dlcdn.apache.org/jena/binaries", ARCHIVE];
+const CHECKSUM_MIRRORS = ["https://downloads.apache.org/jena/binaries", ARCHIVE];
+
+const DOWNLOAD_ATTEMPTS = 3;
+const DOWNLOAD_TIMEOUT = 60_000;
 
 /**
  * The Jena version the tool itself is built against, read from `pom.xml`.
@@ -30,11 +42,31 @@ async function exists(path: string): Promise<boolean> {
 }
 
 async function download(url: string): Promise<Buffer> {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT) });
   if (!response.ok) {
     throw new Error(`GET ${url} failed with ${response.status} ${response.statusText}`);
   }
   return Buffer.from(await response.arrayBuffer());
+}
+
+/** Download a file from the first mirror that has it, retrying when all of them fail. */
+async function downloadFrom(mirrors: string[], fileName: string): Promise<Buffer> {
+  // Mirrors and attempts are only worth trying one after the other.
+  /* oxlint-disable no-await-in-loop */
+  const errors: unknown[] = [];
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt++) {
+    for (const mirror of mirrors) {
+      const url = `${mirror}/${fileName}`;
+      try {
+        return await download(url);
+      } catch (cause) {
+        errors.push(new Error(`Could not download ${url} (attempt ${attempt})`, { cause }));
+      }
+    }
+    if (attempt < DOWNLOAD_ATTEMPTS) await sleep(attempt * 2_000);
+  }
+  /* oxlint-enable no-await-in-loop */
+  throw new AggregateError(errors, `Could not download ${fileName} from any mirror`);
 }
 
 /**
@@ -53,8 +85,10 @@ export async function ensureJenaTools(): Promise<string> {
 
   const archiveName = `apache-jena-${version}.tar.gz`;
   const [archive, checksumFile] = await Promise.all([
-    download(`${MIRROR}/${archiveName}`),
-    download(`${MIRROR}/${archiveName}.sha512`).then((buffer) => buffer.toString("utf8")),
+    downloadFrom(BINARY_MIRRORS, archiveName),
+    downloadFrom(CHECKSUM_MIRRORS, `${archiveName}.sha512`).then((buffer) =>
+      buffer.toString("utf8"),
+    ),
   ]);
 
   const expected = checksumFile.trim().split(/\s+/)[0]?.toLowerCase();
