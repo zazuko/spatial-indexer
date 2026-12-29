@@ -1,5 +1,11 @@
 # spatial-indexer
 
+## 0.5.1
+
+### Patch Changes
+
+- badaad9: Upgrade Apache Jena from 6.3.0 to 6.4.0.
+
 ## 0.5.0
 
 ### Minor Changes
